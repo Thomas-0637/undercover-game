@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+    <meta charset="UTF-8">
+    <title>誰是臥底 - 多人聯機遊戲</title>
+    <style>
+        * {box-sizing: border-box; font-family: 微軟雅黑;}
+        body {max-width: 1000px; margin: 20px auto; padding: 0 20px;}
+        .box {border: 1px solid #999; padding: 15px; margin: 10px 0; border-radius: 8px;}
+        #chatBox {height: 250px; overflow-y: auto; border:1px solid #ccc; padding:10px; margin-bottom:10px;}
+        .msg {margin:4px 0;}
+        .chatInput {display:flex; gap:8px;}
+        #chatText {flex:1; padding:8px; font-size:16px;}
+        button {padding:8px 16px; cursor:pointer;}
+        .score-panel {background:#f0f8ff; padding:10px; font-size:18px; font-weight:bold;}
+    </style>
+</head>
+<body>
+    <h1>誰是臥底</h1>
+
+    <!-- 登入輸入 -->
+    <div class="box" id="loginArea">
+        <h3>輸入你的暱稱</h3>
+        <input type="text" id="playerName" placeholder="例如：Thomas">
+        <br><br>
+        <input type="text" id="roomId" placeholder="房間號碼（自訂數字）">
+        <button onclick="createRoom()">創建房間</button>
+        <button onclick="joinRoom()">加入房間</button>
+    </div>
+
+    <!-- 遊戲主介面（登入後顯示） -->
+    <div class="box" id="gameArea" style="display:none;">
+        <!-- 分數面板 -->
+        <div class="score-panel">
+            平民分數：<span id="civilScore">0</span> &nbsp;&nbsp;
+            臥底分數：<span id="undercoverScore">0</span>
+        </div>
+
+        <hr>
+        <h3>房間玩家列表</h3>
+        <div id="playerList"></div>
+
+        <hr>
+        <h3>開局設定（房主專用）</h3>
+        <input type="text" id="civilWord" placeholder="平民詞">
+        <input type="text" id="undercoverWord" placeholder="臥底近似詞">
+        <button onclick="startGame()">開始遊戲</button>
+
+        <hr>
+        <h3>你的詞彙</h3>
+        <div id="myWord" style="font-size:22px; color:red;"></div>
+
+        <hr>
+        <h3>投票淘汰玩家</h3>
+        <div id="voteArea"></div>
+
+        <hr>
+        <h3>聊天區域</h3>
+        <div id="chatBox"></div>
+        <div class="chatInput">
+            <input type="text" id="chatText" placeholder="輸入文字發送訊息（被淘汰會禁言）">
+            <button onclick="sendChat()">發送</button>
+        </div>
+    </div>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+        const socket = io();
+        let roomId = "";
+        let myName = "";
+        let myPlayerId = socket.id;
+
+        // 創建房間
+        function createRoom(){
+            roomId = document.getElementById("roomId").value;
+            myName = document.getElementById("playerName").value;
+            if(!roomId || !myName) return alert("請填寫暱稱和房間號碼");
+            socket.emit("createRoom", roomId, myName);
+            showGameUI();
+        }
+        // 加入房間
+        function joinRoom(){
+            roomId = document.getElementById("roomId").value;
+            myName = document.getElementById("playerName").value;
+            if(!roomId || !myName) return alert("請填寫暱稱和房間號碼");
+            socket.emit("joinRoom", roomId, myName);
+            showGameUI();
+        }
+        // 切換介面
+        function showGameUI(){
+            document.getElementById("loginArea").style.display = "none";
+            document.getElementById("gameArea").style.display = "block";
+        }
+
+        // 接收分數更新
+        socket.on("scoreUpdate", (civil, under)=>{
+            document.getElementById("civilScore").innerText = civil;
+            document.getElementById("undercoverScore").innerText = under;
+        })
+
+        // 玩家列表更新
+        socket.on("playerList", list=>{
+            let html = "";
+            list.forEach(p=>{
+                html += `<div>${p.name}</div>`;
+            })
+            document.getElementById("playerList").innerHTML = html;
+            // 投票按鈕
+            let voteHtml = "";
+            list.forEach(p=>{
+                voteHtml += `<button onclick="vote('${p.id}')">投 ${p.name}</button>`;
+            })
+            document.getElementById("voteArea").innerHTML = voteHtml;
+        })
+        // 投票
+        function vote(targetId){
+            socket.emit("voteEliminate", roomId, targetId);
+        }
+        // 開局
+        function startGame(){
+            let civil = document.getElementById("civilWord").value;
+            let under = document.getElementById("undercoverWord").value;
+            socket.emit("startGame", roomId, civil, under);
+        }
+        // 顯示自己詞彙
+        socket.on("yourWord", word=>{
+            document.getElementById("myWord").innerText = word;
+        })
+        socket.on("gameStartNotify", ()=>{
+            alert("遊戲開始！查看下方你的詞彙");
+        })
+        // 淘汰結果
+        socket.on("eliminateResult", (id, res)=>{
+            if(res) alert(res);
+            else alert("已完成投票");
+        })
+
+        // 聊天功能
+        function sendChat(){
+            let text = document.getElementById("chatText").value.trim();
+            if(!text) return;
+            socket.emit("sendChatMsg", roomId, myPlayerId, myName, text);
+            document.getElementById("chatText").value = "";
+        }
+        // 禁言提示
+        socket.on("muteNotice", msg=>{
+            alert(msg);
+        })
+        // 接收新訊息
+        socket.on("receiveChatMsg", data=>{
+            const chatBox = document.getElementById("chatBox");
+            chatBox.innerHTML += `<div class="msg">[${data.time}] ${data.name}：${data.text}</div>`;
+            chatBox.scrollTop = chatBox.scrollHeight;
+        })
+        // 載入歷史聊天
+        socket.on("chatHistory", record=>{
+            const chatBox = document.getElementById("chatBox");
+            record.forEach(data=>{
+                chatBox.innerHTML += `<div class="msg">[${data.time}] ${data.name}：${data.text}</div>`;
+            })
+            chatBox.scrollTop = chatBox.scrollHeight;
+        })
+        // Enter快捷發送
+        document.getElementById("chatText").addEventListener("keydown", e=>{
+            if(e.key === "Enter") sendChat();
+        })
+    </script>
+</body>
+</html>
